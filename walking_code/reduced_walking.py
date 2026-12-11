@@ -8,7 +8,8 @@ import math
 reduced_mode = True # True = walk on folded legs, False = normal mode (not added to this script yet)
 strictly_thighs = False # False = Option B (8-servo sin/cos oval CPG gait), True = Option A (4-servo thigh wave)
 gait_pattern = "crawl" # "crawl" (4-beat 0 / 0.25 / 0.5 / 0.75) or "trot" (diagonal pairs 0 / 0.5)
-turn_style = "cpg_trot" # turning mode using all 4 legs : "cpg_trot" / "cpg_crawl" / "all_four_twist" (press 'y' in WASD to cycle)
+turn_style = "all_four_twist" # turning mode using all 4 legs : "all_four_twist" / "cpg_trot" / "cpg_crawl" (press 'y' in WASD to cycle)
+turn_right_reverse_loop = True # True = Turn Right runs Turn Left's exact working 8-servo loop in reverse (1.0 - u) so it turns right in place!
 run_mode = "walk" # what to do when running this file directly : stand / direction_test / shoulder_test / walk / backward / turn_left / turn_right
 knees_energized = False # False = lower leg motors are never powered, True = they hold KNEE_HOLD_ANGLES
 log_tilt = False # True prints pitch and roll from the gyro while the legs move
@@ -45,6 +46,14 @@ THIGH_TO_SHOULDER = {
     BR_MOTOR_2: BR_MOTOR_1,
 }
 
+# mapping from each thigh to the thigh on the opposite side of the body, used to mirror the Turn Right movement into Turn Left
+MIRROR_PARTNER = {
+    FL_MOTOR_2: FR_MOTOR_2,
+    FR_MOTOR_2: FL_MOTOR_2,
+    BL_MOTOR_2: BR_MOTOR_2,
+    BR_MOTOR_2: BL_MOTOR_2,
+}
+
 THIGH_NAMES = {FL_MOTOR_2: "front left", FR_MOTOR_2: "front right", BL_MOTOR_2: "back left", BR_MOTOR_2: "back right"}
 SHOULDER_NAMES = {FL_MOTOR_1: "front left", FR_MOTOR_1: "front right", BL_MOTOR_1: "back left", BR_MOTOR_1: "back right"}
 THIGH_SIDE = {FL_MOTOR_2: "left", FR_MOTOR_2: "right", BL_MOTOR_2: "left", BR_MOTOR_2: "right"}
@@ -79,21 +88,29 @@ walk_step_count = 4 # default full cycles to run in walk, backward and turn func
 test_swing = 8.0 # degrees used by direction_test
 wave_time_sign = -1 # -1 = phase progression direction that worked in hardware testing
 
-# turning settings (uses all 4 legs with the working CPG bias and stronger turn amplitude)
-turn_amplitude = 18.0 # degrees each thigh swings when turning left or right
-turn_bias = 12.0 # same forward center bias that gives strong grip in forward/backward walking
-turn_shoulder_lift = 12.0 # degrees shoulder lift/press during turning so all 4 legs clear and grip cleanly
+# TURN LEFT settings (verified working on hardware!)
+turn_left_amplitude = 14.0 # base amplitude for turning left
+turn_left_bias = 0.0 # bias for turning left (worked in place)
+turn_left_balance = 2.0 # extra amplitude on right side vs left side (left=12 deg, right=16 deg)
+turn_shoulder_lift = 14.0 # degrees shoulder lift during diagonal reset
+turn_left_mirror_right = True # True = Turn Left is the mirror image of the Turn Right movement (left and right legs swapped, shares its tuning), False = the original Turn Left loop above (toggle with l in WASD)
+turn_left_mirror_bias_trim = 0.0 # degrees added to the mirrored Turn Left bias because the robot is not perfectly symmetrical (tune with v / b in WASD)
 
-# Option B (strictly_thighs = False) shoulder clearance setting
+# TURN RIGHT settings
+# Runs Turn Left's working 8-servo closed loop in reverse time (u = 1.0 - raw_u).
+# Since increasing L-amp and +bias increased backward drift, we shift in the opposite direction (-bias, stronger R-amp, firmer R shoulder):
+turn_right_fwd_bias = -8.0 # negative bias counters backward drift in the reversed loop (tune with o / p in WASD)
+turn_right_left_amp = 10.0 # lighter left-side amplitude during Turn Right (tune with u / j in WASD)
+turn_right_right_amp = 18.0 # stronger right-side amplitude to drive the right turn cleanly
+
+# Option B (strictly_thighs = False) shoulder clearance setting for straight walking
 shoulder_lift_angle = 10.0 # degrees amplitude for the shoulder lift
 
 # phase offset tables for straight walking
 CRAWL_PHASE = {FL_MOTOR_2: 0.0, BR_MOTOR_2: 0.25, FR_MOTOR_2: 0.5, BL_MOTOR_2: 0.75}
 TROT_PHASE = {FL_MOTOR_2: 0.0, BR_MOTOR_2: 0.0, FR_MOTOR_2: 0.5, BL_MOTOR_2: 0.5}
 
-# phase offset table for 4-beat CPG turning:
-# In CRAWL_PHASE, FL (0.0) and FR (0.5) are 180 deg apart, so negating one side's direction made FL and FR move in lockstep instead of opposite.
-# Shifting FR and BR by 0.5 here ensures that when left_direction = -right_direction, left and right legs push 180 deg OPPOSITE to each other!
+# phase offset table for 4-beat CPG turning
 TURN_CRAWL_PHASE = {FL_MOTOR_2: 0.0, FR_MOTOR_2: 0.0, BR_MOTOR_2: 0.75, BL_MOTOR_2: 0.75}
 
 # movement timing
@@ -139,10 +156,24 @@ def toggle_gait_pattern():
 # fn to cycle through the 3 all-legs turning styles at runtime
 def cycle_turn_style():
     global turn_style
-    styles = ["cpg_trot", "cpg_crawl", "all_four_twist"]
+    styles = ["all_four_twist", "cpg_trot", "cpg_crawl"]
     next_idx = (styles.index(turn_style) + 1) % len(styles) if turn_style in styles else 0
     turn_style = styles[next_idx]
     print("Switched turn_style to : " + turn_style)
+
+# fn to toggle turn_right_reverse_loop at runtime
+def toggle_turn_right_mode():
+    global turn_right_reverse_loop
+    turn_right_reverse_loop = not turn_right_reverse_loop
+    mode_desc = "Reverse of working Turn-Left loop (1.0 - u)" if turn_right_reverse_loop else "Direct inverted-sign twist"
+    print("Switched Turn-Right mode to : " + mode_desc)
+
+# fn to toggle turn_left_mirror_right at runtime
+def toggle_turn_left_mirror():
+    global turn_left_mirror_right
+    turn_left_mirror_right = not turn_left_mirror_right
+    mode_desc = "Mirror image of Turn Right (shares its tuning)" if turn_left_mirror_right else "Original Turn Left loop"
+    print("Switched Turn-Left mode to : " + mode_desc)
 
 # fn to switch between Option A (strictly thighs) and Option B (8-servo sin/cos oval CPG)
 def set_strictly_thighs(enabled):
@@ -364,46 +395,109 @@ def gait_wave_and_lift(phase):
     return_t = (phase - power_stroke_fraction) / (1.0 - power_stroke_fraction)
     return (-1.0 + 2.0 * smooth(return_t), math.sin(math.pi * return_t))
 
+# fn to get the Turn Right movement of one leg at one moment of the turn cycle
+# returns the thigh offset (before the ramp) and the shoulder lift factor, raw_u is the position in the cycle from 0 to 1
+# Turn Right uses its own legs, Turn Left borrows the pattern of the leg on the opposite side so it is the mirror image
+def turn_right_leg_pattern(index, raw_u):
+    if turn_right_reverse_loop:
+        # Runs Turn Left's EXACT working 8-servo closed loop in reverse time (u = 1.0 - raw_u)!
+        u = (1.0 - raw_u) % 1.0
+        direction = -1 if THIGH_SIDE[index] == "left" else 1
+        lifts_first = index in (FL_MOTOR_2, BR_MOTOR_2) # the diagonal that lifts first
+    else:
+        # Alternative direct inverted-sign twist (toggle with 'h' in WASD), left legs use direction 1 and right legs -1 like turn_right
+        u = raw_u
+        direction = 1 if THIGH_SIDE[index] == "left" else -1
+        lifts_first = index in (FR_MOTOR_2, BL_MOTOR_2) # the diagonal that lifts first
+    leg_turn_amp = turn_right_left_amp if THIGH_SIDE[index] == "left" else turn_right_right_amp
+
+    if u < 0.50:
+        t = u / 0.50
+        wave = -1.0 + 2.0 * smooth(t)
+        # press the Right legs (-0.7) firmly onto the desk, keep Left legs lighter (-0.2)
+        sh_factor = -0.7 if THIGH_SIDE[index] == "right" else -0.2
+    elif u < 0.75:
+        t = (u - 0.50) / 0.25
+        if lifts_first:
+            wave = 1.0 - 2.0 * smooth(t)
+            sh_factor = math.sin(math.pi * t)
+        else:
+            wave = 1.0
+            sh_factor = -0.8 * math.sin(math.pi * t)
+    else:
+        t = (u - 0.75) / 0.25
+        if not lifts_first:
+            wave = 1.0 - 2.0 * smooth(t)
+            sh_factor = math.sin(math.pi * t)
+        else:
+            wave = -1.0
+            sh_factor = -0.8 * math.sin(math.pi * t)
+
+    thigh_offset = turn_right_fwd_bias - direction * leg_turn_amp * wave
+    return thigh_offset, sh_factor
+
 # fn to compute and write one single frame of the walking gait
 # left_direction and right_direction : 1 = move that side forward, -1 = move that side backward
 def update_gait_step(elapsed, left_direction, right_direction, ramp=1.0):
     is_turning = (left_direction != right_direction)
 
-    # 1. TURNING MODE USING ALL 4 LEGS (left_direction != right_direction)
+    # 1. IN-PLACE TURNING MODE USING ALL 4 LEGS (left_direction != right_direction)
     if is_turning:
+        turning_left = (left_direction == -1 and right_direction == 1)
+
         if turn_style == "all_four_twist":
-            # All 4 legs plant and push the turn together (first 50% of cycle),
-            # then Diagonal A (FL + BR) lifts and resets (50%..75%), then Diagonal B (FR + BL) lifts and resets (75%..100%)
-            u = (elapsed / step_time) % 1.0
+            raw_u = (elapsed / step_time) % 1.0
+
+            if turning_left and not turn_left_mirror_right:
+                # TURN LEFT ('a') : kept 100% identical to the version that works on hardware!
+                u = raw_u
+                for index in THIGHS:
+                    direction = -1 if THIGH_SIDE[index] == "left" else 1
+                    is_diag_a = index in (FL_MOTOR_2, BR_MOTOR_2)
+                    leg_turn_amp = max(2.0, turn_left_amplitude + direction * turn_left_balance)
+
+                    if u < 0.50:
+                        t = u / 0.50
+                        wave = -1.0 + 2.0 * smooth(t)
+                        sh_factor = -0.6 if direction == 1 else -0.3
+                    elif u < 0.75:
+                        t = (u - 0.50) / 0.25
+                        if is_diag_a:
+                            wave = 1.0 - 2.0 * smooth(t)
+                            sh_factor = math.sin(math.pi * t)
+                        else:
+                            wave = 1.0
+                            sh_factor = -0.8 * math.sin(math.pi * t)
+                    else:
+                        t = (u - 0.75) / 0.25
+                        if not is_diag_a:
+                            wave = 1.0 - 2.0 * smooth(t)
+                            sh_factor = math.sin(math.pi * t)
+                        else:
+                            wave = -1.0
+                            sh_factor = -0.8 * math.sin(math.pi * t)
+
+                    signed_bias = direction * turn_left_bias
+                    thigh_offset = (signed_bias - direction * leg_turn_amp * wave) * ramp
+                    thigh_angle = REDUCED_THIGH_STAND[index] + THIGH_FORWARD_SIGN[index] * thigh_offset
+                    write_servo(index, clamp_value(thigh_angle, THIGH_MIN[index], THIGH_MAX[index]))
+
+                    if not strictly_thighs:
+                        shoulder_index = THIGH_TO_SHOULDER[index]
+                        shoulder_offset = SHOULDER_LIFT_SIGN[shoulder_index] * turn_shoulder_lift * sh_factor * ramp
+                        shoulder_angle = REDUCED_SHOULDER_ANGLES[shoulder_index] + shoulder_offset
+                        write_servo(shoulder_index, clamp_value(shoulder_angle, SHOULDER_MIN[shoulder_index], SHOULDER_MAX[shoulder_index]))
+                return
+
+            # TURN RIGHT ('d') and the mirrored TURN LEFT ('a' when turn_left_mirror_right is True)
+            # both use the Turn Right pattern, Turn Left borrows the pattern of the leg on the opposite side so it is the mirror image
             for index in THIGHS:
-                direction = left_direction if THIGH_SIDE[index] == "left" else right_direction
-                is_diag_a = index in (FL_MOTOR_2, BR_MOTOR_2)
-
-                if u < 0.50:
-                    # Phase 1: all 4 feet planted on the desk, all 4 thighs twist the body together
-                    t = u / 0.50
-                    wave = -1.0 + 2.0 * smooth(t) # sweeps from -1 to +1 in the working push direction
-                    sh_factor = -0.5 # gentle downward press on all 4 legs for grip
-                elif u < 0.75:
-                    # Phase 2: Diagonal A (FL + BR) lifts and resets in the air while Diagonal B holds
-                    t = (u - 0.50) / 0.25
-                    if is_diag_a:
-                        wave = 1.0 - 2.0 * smooth(t)
-                        sh_factor = math.sin(math.pi * t)
-                    else:
-                        wave = 1.0
-                        sh_factor = -0.5 * math.sin(math.pi * t)
+                if turning_left:
+                    thigh_offset, sh_factor = turn_right_leg_pattern(MIRROR_PARTNER[index], raw_u)
+                    thigh_offset = (thigh_offset + turn_left_mirror_bias_trim) * ramp
                 else:
-                    # Phase 3: Diagonal B (FR + BL) lifts and resets in the air while Diagonal A holds
-                    t = (u - 0.75) / 0.25
-                    if not is_diag_a:
-                        wave = 1.0 - 2.0 * smooth(t)
-                        sh_factor = math.sin(math.pi * t)
-                    else:
-                        wave = -1.0
-                        sh_factor = -0.5 * math.sin(math.pi * t)
-
-                thigh_offset = (turn_bias + direction * turn_amplitude * wave) * ramp
+                    thigh_offset, sh_factor = turn_right_leg_pattern(index, raw_u)
+                    thigh_offset = thigh_offset * ramp
                 thigh_angle = REDUCED_THIGH_STAND[index] + THIGH_FORWARD_SIGN[index] * thigh_offset
                 write_servo(index, clamp_value(thigh_angle, THIGH_MIN[index], THIGH_MAX[index]))
 
@@ -415,20 +509,25 @@ def update_gait_step(elapsed, left_direction, right_direction, ramp=1.0):
             return
 
         # CPG turning ("cpg_trot" or "cpg_crawl"):
-        # Left legs run the exact working backward oval and Right legs run the exact working forward oval (or vice versa),
-        # using TROT_PHASE or TURN_CRAWL_PHASE so left and right legs push 180 deg OPPOSITE instead of canceling out!
         turn_phases = TROT_PHASE if turn_style == "cpg_trot" else TURN_CRAWL_PHASE
         for index in THIGHS:
             direction = left_direction if THIGH_SIDE[index] == "left" else right_direction
+            if turning_left:
+                leg_turn_amp = max(2.0, turn_left_amplitude + direction * turn_left_balance)
+                bias_val = direction * turn_left_bias
+            else:
+                leg_turn_amp = turn_right_left_amp if THIGH_SIDE[index] == "left" else turn_right_right_amp
+                bias_val = turn_right_fwd_bias
+
             if strictly_thighs:
                 phase = wave_time_sign * direction * (elapsed / step_time) + turn_phases[index]
                 wave, _ = gait_wave_and_lift(phase)
-                offset = (turn_bias + turn_amplitude * wave) * ramp
+                offset = (bias_val - leg_turn_amp * wave) * ramp
                 thigh_angle = REDUCED_THIGH_STAND[index] + THIGH_FORWARD_SIGN[index] * offset
                 write_servo(index, clamp_value(thigh_angle, THIGH_MIN[index], THIGH_MAX[index]))
             else:
                 rad = ((wave_time_sign * elapsed / step_time) + turn_phases[index]) * 2.0 * math.pi
-                thigh_offset = (turn_bias - direction * turn_amplitude * math.cos(rad)) * ramp
+                thigh_offset = (bias_val - direction * leg_turn_amp * math.cos(rad)) * ramp
                 thigh_angle = REDUCED_THIGH_STAND[index] + THIGH_FORWARD_SIGN[index] * thigh_offset
                 write_servo(index, clamp_value(thigh_angle, THIGH_MIN[index], THIGH_MAX[index]))
 

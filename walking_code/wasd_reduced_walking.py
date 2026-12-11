@@ -19,8 +19,9 @@ except ImportError:
 # control variables
 step_mode = False # False = pressing w/a/s/d walks continuously until space/x is pressed, True = runs 1 cycle per press
 amplitude_step = 2.0 # degrees to change swing_amplitude when pressing + or -
-bias_step = 2.0 # degrees to change swing_bias when pressing [ or ]
+bias_step = 2.0 # degrees to change swing_bias or turn_right_fwd_bias
 trim_step = 0.5 # degrees to change steer_trim when pressing , or .
+turn_balance_step = 1.0 # degrees to change turn_right balance when pressing u or j
 
 
 # fn to read a single key press without blocking the 50 Hz servo loop
@@ -46,20 +47,27 @@ def print_controls():
     mode_str = "Option A (strictly thighs = True)" if reduced_walking.strictly_thighs else "Option B (8-servo sin/cos oval CPG)"
     walk_style = "Single-cycle step" if step_mode else "Continuous (press SPACE or X to stop)"
     knees_str = "Energized (held at 175/5)" if reduced_walking.knees_energized else "Unpowered"
+    tr_mode = "Reverse of working Turn-Left loop (1.0 - u)" if reduced_walking.turn_right_reverse_loop else "Direct inverted-sign twist"
+    tl_mode = "Mirror image of Turn Right" if reduced_walking.turn_left_mirror_right else "Original Turn Left loop"
     print("\n========================================================")
     print("  REDUCED WALKING - WASD KEYBOARD CONTROL")
     print("========================================================")
     print("  w : Walk forward")
     print("  s : Walk backward")
-    print("  a : Turn left (uses all 4 legs)")
-    print("  d : Turn right (uses all 4 legs)")
+    print("  a : Turn left in place (" + tl_mode + ")")
+    print("  d : Turn right in place")
     print("  SPACE or x : Stop walking and hold reduced stand")
-    print("  y : Cycle turning style (cpg_trot <-> cpg_crawl <-> all_four_twist)")
-    print("  , / . : Trim steering left / right (steer_trim: " + str(reduced_walking.steer_trim) + " deg)")
+    print("  h : Toggle Turn-Right mode (Reverse Turn-Left loop <-> Direct twist)")
+    print("  l : Toggle Turn-Left mode (Mirror image of Turn Right <-> Original Turn Left loop)")
+    print("  v / b : Decrease / increase mirrored Turn-Left bias trim (current: " + str(reduced_walking.turn_left_mirror_bias_trim) + " deg)")
+    print("  y : Cycle turning style (all_four_twist <-> cpg_trot <-> cpg_crawl)")
+    print("  o / p : Decrease / increase Turn-Right bias (current: " + str(reduced_walking.turn_right_fwd_bias) + " deg)")
+    print("  u / j : Tune Turn-Right L/R amps (L=" + str(reduced_walking.turn_right_left_amp) + " / R=" + str(reduced_walking.turn_right_right_amp) + " deg)")
+    print("  , / . : Trim straight-walk steering left / right (steer_trim: " + str(reduced_walking.steer_trim) + " deg)")
     print("  m : Toggle Option A (thighs) <-> Option B (8-servo sin/cos oval)")
     print("  g : Toggle gait pattern (crawl <-> trot, current: " + reduced_walking.gait_pattern + ")")
-    print("  [ / ] : Decrease / increase swing_bias (current: " + str(reduced_walking.swing_bias) + " deg)")
-    print("  + / - : Increase / decrease swing_amplitude (current: " + str(reduced_walking.swing_amplitude) + " deg)")
+    print("  [ / ] : Decrease / increase walk swing_bias (current: " + str(reduced_walking.swing_bias) + " deg)")
+    print("  + / - : Increase / decrease walk amplitude (current: " + str(reduced_walking.swing_amplitude) + " deg)")
     print("  r : Flip wave time direction (wave_time_sign = " + str(reduced_walking.wave_time_sign) + ")")
     print("  f : Flip THIGH_FORWARD_SIGN (" + str(reduced_walking.THIGH_FORWARD_SIGN[3]) + "/" + str(reduced_walking.THIGH_FORWARD_SIGN[6]) + ")")
     print("  i : Flip Option B shoulder lift signs (SHOULDER_LIFT_SIGN)")
@@ -68,14 +76,16 @@ def print_controls():
     print("  t : Run shoulder lift test (for Option B)")
     print("  q : Rest down and quit")
     print("--------------------------------------------------------")
-    print("  Current clearance mode : " + mode_str)
-    print("  Current turn_style     : " + reduced_walking.turn_style)
-    print("  Current gait pattern   : " + reduced_walking.gait_pattern)
-    print("  Current swing_bias     : " + str(reduced_walking.swing_bias) + " deg")
-    print("  Current swing_amplitude: " + str(reduced_walking.swing_amplitude) + " deg")
-    print("  Current steer_trim     : " + str(reduced_walking.steer_trim) + " deg")
-    print("  Current knees state    : " + knees_str)
-    print("  Current walk style     : " + walk_style)
+    print("  Current clearance mode       : " + mode_str)
+    print("  Current turn_style           : " + reduced_walking.turn_style)
+    print("  Current Turn-Right mode      : " + tr_mode)
+    print("  Current Turn-Left mode       : " + tl_mode)
+    print("  Mirrored Turn-Left bias trim : " + str(reduced_walking.turn_left_mirror_bias_trim) + " deg")
+    print("  Turn-Right bias / L-amp / R-amp: " + str(reduced_walking.turn_right_fwd_bias) + " / " + str(reduced_walking.turn_right_left_amp) + " / " + str(reduced_walking.turn_right_right_amp) + " deg")
+    print("  Current walk swing_bias      : " + str(reduced_walking.swing_bias) + " deg")
+    print("  Current walk swing_amplitude : " + str(reduced_walking.swing_amplitude) + " deg")
+    print("  Current steer_trim           : " + str(reduced_walking.steer_trim) + " deg")
+    print("  Current knees state          : " + knees_str)
     print("========================================================\n")
 
 # fn to run the interactive WASD loop
@@ -110,12 +120,49 @@ def run_wasd_loop():
                     else:
                         print("Already standing.")
 
+                elif key == "h":
+                    reduced_walking.toggle_turn_right_mode()
+                    print_controls()
+
+                elif key == "l":
+                    if active_motion is not None:
+                        active_motion = None
+                        reduced_walking.return_to_stand()
+                    reduced_walking.toggle_turn_left_mirror()
+                    print_controls()
+
+                elif key == "v":
+                    reduced_walking.turn_left_mirror_bias_trim = round(max(-20.0, reduced_walking.turn_left_mirror_bias_trim - bias_step), 1)
+                    print("turn_left_mirror_bias_trim decreased to " + str(reduced_walking.turn_left_mirror_bias_trim) + " deg")
+
+                elif key == "b":
+                    reduced_walking.turn_left_mirror_bias_trim = round(min(20.0, reduced_walking.turn_left_mirror_bias_trim + bias_step), 1)
+                    print("turn_left_mirror_bias_trim increased to " + str(reduced_walking.turn_left_mirror_bias_trim) + " deg")
+
                 elif key == "y":
                     if active_motion is not None:
                         active_motion = None
                         reduced_walking.return_to_stand()
                     reduced_walking.cycle_turn_style()
                     print_controls()
+
+                elif key == "o":
+                    reduced_walking.turn_right_fwd_bias = max(-20.0, reduced_walking.turn_right_fwd_bias - bias_step)
+                    print("turn_right_fwd_bias decreased to " + str(reduced_walking.turn_right_fwd_bias) + " deg")
+
+                elif key == "p":
+                    reduced_walking.turn_right_fwd_bias = min(24.0, reduced_walking.turn_right_fwd_bias + bias_step)
+                    print("turn_right_fwd_bias increased to " + str(reduced_walking.turn_right_fwd_bias) + " deg")
+
+                elif key == "u":
+                    reduced_walking.turn_right_left_amp = round(min(26.0, reduced_walking.turn_right_left_amp + turn_balance_step), 1)
+                    reduced_walking.turn_right_right_amp = round(max(2.0, reduced_walking.turn_right_right_amp - turn_balance_step), 1)
+                    print("Turn-Right tuned: Left-amp=" + str(reduced_walking.turn_right_left_amp) + " deg, Right-amp=" + str(reduced_walking.turn_right_right_amp) + " deg")
+
+                elif key == "j":
+                    reduced_walking.turn_right_left_amp = round(max(4.0, reduced_walking.turn_right_left_amp - turn_balance_step), 1)
+                    reduced_walking.turn_right_right_amp = round(min(26.0, reduced_walking.turn_right_right_amp + turn_balance_step), 1)
+                    print("Turn-Right tuned: Left-amp=" + str(reduced_walking.turn_right_left_amp) + " deg, Right-amp=" + str(reduced_walking.turn_right_right_amp) + " deg")
 
                 elif key == ",":
                     reduced_walking.steer_trim = round(max(-8.0, reduced_walking.steer_trim - trim_step), 1)
@@ -174,14 +221,12 @@ def run_wasd_loop():
 
                 elif key == "+" or key == "=":
                     reduced_walking.swing_amplitude = min(30.0, reduced_walking.swing_amplitude + amplitude_step)
-                    reduced_walking.turn_amplitude = min(30.0, reduced_walking.turn_amplitude + amplitude_step)
-                    print("swing_amplitude=" + str(reduced_walking.swing_amplitude) + " deg, turn_amplitude=" + str(reduced_walking.turn_amplitude) + " deg")
+                    print("swing_amplitude=" + str(reduced_walking.swing_amplitude) + " deg")
                     reduced_walking.check_swing_limits()
 
                 elif key == "-" or key == "_":
                     reduced_walking.swing_amplitude = max(2.0, reduced_walking.swing_amplitude - amplitude_step)
-                    reduced_walking.turn_amplitude = max(2.0, reduced_walking.turn_amplitude - amplitude_step)
-                    print("swing_amplitude=" + str(reduced_walking.swing_amplitude) + " deg, turn_amplitude=" + str(reduced_walking.turn_amplitude) + " deg")
+                    print("swing_amplitude=" + str(reduced_walking.swing_amplitude) + " deg")
 
                 elif key == "t":
                     if active_motion is not None:
