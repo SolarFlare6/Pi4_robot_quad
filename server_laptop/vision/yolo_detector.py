@@ -70,6 +70,7 @@ class YOLODetector:
                 source=frame,
                 conf=self.conf_thresh,
                 persist=True,
+                tracker="bytetrack.yaml",
                 verbose=False,
             )
 

@@ -158,6 +158,7 @@ class PerformanceServerApp:
                     self.persistence_db.update_from_detections(tracked_objects, pose, self.ground_projector)
 
                     # D. Update 2D Occupancy Grid Map
+                    self.occupancy_grid.decay_step(factor=0.97)
                     # For each detected object touching floor, trace ray and mark obstacle
                     for obj in tracked_objects:
                         bbox = obj.get("bbox")

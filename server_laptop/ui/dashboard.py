@@ -281,13 +281,13 @@ class ServerDashboard:
             cx, cy = 210, 210
             cv2.circle(map_resized, (cx, cy), 6, (0, 0, 255), -1)
 
-            # Draw camera view cone
+            # Draw camera view cone (+heading / +cam_x is counter-clockwise / LEFT, which is -Y in image coords)
             cam_x = robot_pose.get("cam_x", 90.0)
             yaw = robot_pose.get("yaw", 0.0)
             total_heading_rad = math.radians(yaw + (cam_x - 90.0))
             cone_len = 45
             end_x = int(cx + cone_len * math.cos(total_heading_rad))
-            end_y = int(cy + cone_len * math.sin(total_heading_rad))
+            end_y = int(cy - cone_len * math.sin(total_heading_rad))
             cv2.line(map_resized, (cx, cy), (end_x, end_y), (0, 255, 255), 2)
 
             canvas[30:450, 580:1000] = map_resized

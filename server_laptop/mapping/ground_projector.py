@@ -65,9 +65,9 @@ class GroundProjector:
         if ground_distance_m > 6.0 or ground_distance_m < 0.15:
             return None
 
-        # Azimuth angle of pixel (u)
+        # Azimuth angle of pixel (u): u < cx (left of image) is +yaw (left), u > cx (right of image) is -yaw (right)
         u_err = u - self.cx
-        azimuth_rad = total_yaw_rad + math.atan2(u_err, self.fx)
+        azimuth_rad = total_yaw_rad - math.atan2(u_err, self.fx)
 
         rx = robot_pose.get("robot_x", 0.0)
         ry = robot_pose.get("robot_y", 0.0)

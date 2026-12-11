@@ -27,11 +27,15 @@ class OccupancyGridMap:
         self.l_max = 5.0
         self.l_min = -5.0
 
+    def decay_step(self, factor: float = 0.97):
+        """Gently decays old log-odds towards 0 so moved obstacles clear out as the robot moves."""
+        self.log_odds *= factor
+
     def world_to_grid(self, wx: float, wy: float) -> Tuple[int, int]:
-        """Converts world $(X, Y)$ meters to 2D matrix indices $(gx, gy)$."""
+        """Converts world $(X, Y)$ meters (+X forward, +Y left) to 2D matrix indices $(gx, gy)$."""
         ox, oy = self.origin
         gx = int(ox + (wx / self.resolution))
-        gy = int(oy + (wy / self.resolution))
+        gy = int(oy - (wy / self.resolution))
         return gx, gy
 
     def update_ray(self, start_w: Tuple[float, float], end_w: Tuple[float, float], is_occupied: bool = True):
