@@ -114,6 +114,7 @@ class DCPServerBridge:
             if robot_controller is None:
                 robot_controller = RobotController(physical_config, hardware_map=hardware_map)
             self.robot_controller = robot_controller
+            robot_controller._dcp_bridge = self
 
             # Hook autonomy toggle in robot_controller
             original_set_autonomy = robot_controller.set_autonomy

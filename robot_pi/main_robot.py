@@ -99,6 +99,8 @@ async def main_loop(server_ip: str, enable_autonomy_on_start: bool = False):
         network_client=net_client,
         locomotion_placeholders=locomotion_placeholders,
         voice_synth=voice_synth,
+        pan_tilt=pan_tilt,
+        tracker=tracker,
     )
 
     # 6. MachineMake DCP Device Server Bridge (Mobile App WebSocket)
@@ -210,8 +212,7 @@ async def main_loop(server_ip: str, enable_autonomy_on_start: bool = False):
                     )
                     if locked and bbox is not None:
                         # Pause autonomous look-around sweep while actively tracking a target
-                        if getattr(scanner, "_running", False):
-                            scanner.stop()
+                        scanner.paused_by_tracker = True
                         tracking_info = {
                             "active": True,
                             "bbox": bbox,
@@ -229,10 +230,9 @@ async def main_loop(server_ip: str, enable_autonomy_on_start: bool = False):
                             frame_h=CAMERA_HEIGHT,
                         )
                     else:
-                        if autonomy.is_autonomous and not getattr(scanner, "_running", False):
-                            scanner.start()
-                elif autonomy.is_autonomous and not getattr(scanner, "_running", False):
-                    scanner.start()
+                        scanner.paused_by_tracker = False
+                else:
+                    scanner.paused_by_tracker = False
 
                 # D. Update Local Fallback Mapper
                 cur_pan, cur_tilt = pan_tilt.get_angles()
@@ -248,6 +248,7 @@ async def main_loop(server_ip: str, enable_autonomy_on_start: bool = False):
             # E. Stream Frame & Telemetry to Performance Server (ZeroMQ)
             jpeg_bytes = camera.encode_jpeg(quality=JPEG_QUALITY) if has_frame else None
             cur_pan, cur_tilt = pan_tilt.get_angles()
+            autonomy.update_tracking_state(tracking_info, (cur_pan, cur_tilt))
 
             net_client.send_telemetry_frame(
                 jpeg_bytes=jpeg_bytes,

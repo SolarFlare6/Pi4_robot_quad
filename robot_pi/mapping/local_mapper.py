@@ -95,13 +95,13 @@ class LocalFallbackMapper:
                     dist_m = self.robot_height / math.tan(angle_elevation)
                     dist_m = max(0.2, min(4.0, dist_m))
 
-                    # Calculate relative bearing angle of this column
+                    # Calculate relative bearing angle of this column (col_x < cx is left/+yaw, col_x > cx is right/-yaw)
                     u_err = col_x - self.cx
-                    bearing_rad = total_yaw_rad + math.atan2(u_err, self.fx)
+                    bearing_rad = total_yaw_rad - math.atan2(u_err, self.fx)
 
-                    # Project into 2D grid coordinates
+                    # Project into 2D grid coordinates (+X forward, +Y left -> -gy)
                     gx = int(ox + (dist_m * math.cos(bearing_rad)) / self.resolution)
-                    gy = int(oy + (dist_m * math.sin(bearing_rad)) / self.resolution)
+                    gy = int(oy - (dist_m * math.sin(bearing_rad)) / self.resolution)
 
                     if 0 <= gx < self.grid_size and 0 <= gy < self.grid_size:
                         self.grid[gy, gx] = 100  # Mark occupied

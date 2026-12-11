@@ -3,6 +3,40 @@
 
 import os
 
+
+def _load_local_dotenv():
+    """Loads environment variables from `robot_pi/.env` or project `.env` if present
+    (without overwriting existing shell environment variables)."""
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    for env_path in (
+        os.path.join(base_dir, ".env"),
+        os.path.join(os.path.dirname(base_dir), ".env"),
+        os.path.expanduser("~/.robot_env"),
+    ):
+        if os.path.isfile(env_path):
+            try:
+                with open(env_path, "r", encoding="utf-8") as f:
+                    for raw_line in f:
+                        line = raw_line.strip()
+                        if not line or line.startswith("#") or "=" not in line:
+                            continue
+                        if line.startswith("export "):
+                            line = line[len("export ") :].strip()
+                        k, v = line.split("=", 1)
+                        k = k.strip()
+                        v = v.strip().strip('"').strip("'")
+                        if k and k not in os.environ:
+                            os.environ[k] = v
+            except Exception:
+                pass
+
+
+_load_local_dotenv()
+
+# Groq AI Voice Assistant Configuration (read from GROQ_API_KEY environment variable)
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
+
 # Networking Configuration
 LAPTOP_SERVER_IP = os.getenv("PERF_SERVER_IP", "10.80.166.248")
 ZMQ_STREAM_PORT = int(os.getenv("PERF_STREAM_PORT", "5555"))   # Pi -> Laptop (Frames, IMU, Servos)

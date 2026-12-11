@@ -16,7 +16,7 @@ def play_list_of_notes(list):
     print("Playing given list of notes...")
     for note in list:
         tb.play(note)
-    sleep(0.3)
+        sleep(0.3)
     print("Finished playing")
     tb.stop()
 

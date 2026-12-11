@@ -47,9 +47,10 @@ class RobotController:
         # Simulated buzzer (GPIO 23)
         self.current_tone: Optional[str] = None
 
-        # Autonomous mode & IMU stabilizer flags
+        # Autonomous mode, IMU stabilizer & Reduced Walking flags
         self.stabilizer_enabled: bool = True
         self.autonomy_enabled: bool = False
+        self.reduced_walking_enabled: bool = True
 
         # Bind controller to robot_conf_fn
         try:
@@ -73,19 +74,16 @@ class RobotController:
     # -- Section 3.1: Quadruped Locomotion & High-Level Actions ----------
 
     async def stand(self, progress_cb: Optional[Callable[[float], None]] = None) -> Dict[str, Any]:
-        """Make the robot stand up using calibrated standing angles."""
+        """Make the robot stand up using calibrated standing angles (or stop walking and return to stand)."""
         print("[RobotController] stand() called")
         try:
             import robot_conf_fn
             robot_conf_fn.stand()
         except Exception:
             pass
-        await self._drive_servos({name: 90 for name in self._servos}, duration_s=0.1)
+        await self._drive_servos({name: 90 for name in self._servos}, duration_s=0.05)
         self.standing = True
-        # Calibrate standing angles across PCA9685 channels
-        for i in (3, 4, 6, 7, 9, 10, 12, 13):
-            self.servo_angles[i] = 90.0
-        return {"standing": True, "status": "standing"}
+        return {"standing": True, "status": "standing", "reduced_walking": self.reduced_walking_enabled}
 
     async def sit(self, progress_cb: Optional[Callable[[float], None]] = None) -> Dict[str, Any]:
         """Make the robot sit down using calibrated resting angles."""
@@ -95,11 +93,20 @@ class RobotController:
             robot_conf_fn.sit()
         except Exception:
             pass
-        await self._drive_servos({name: 0 for name in self._servos}, duration_s=0.1)
+        await self._drive_servos({name: 0 for name in self._servos}, duration_s=0.05)
         self.standing = False
-        for i in (3, 4, 6, 7, 9, 10, 12, 13):
-            self.servo_angles[i] = 0.0
-        return {"standing": False, "status": "sitting"}
+        return {"standing": False, "status": "sitting", "reduced_walking": self.reduced_walking_enabled}
+
+    async def stop(self) -> Dict[str, Any]:
+        """Stops current walking motion and smoothly returns the robot to its standing mode."""
+        print("[RobotController] stop() called")
+        try:
+            import robot_conf_fn
+            robot_conf_fn.stop()
+        except Exception:
+            pass
+        self.standing = True
+        return {"stopped": True, "standing": True, "status": "standing", "reduced_walking": self.reduced_walking_enabled}
 
     async def walk(self, direction: str, distance: float,
                    progress_cb: Optional[Callable[[float], None]] = None) -> Dict[str, Any]:
@@ -614,11 +621,16 @@ class RobotController:
     # -- Kinematics, Gait, Camera, Config & Telemetry ---------------------
 
     async def set_gait(self, mode: str = "walk") -> Dict[str, Any]:
-        """Sets the walking gait mode (walk, trot, bound, gallop)."""
-        valid_modes = ["walk", "trot", "bound", "gallop"]
+        """Sets the walking gait mode (walk, trot, bound, gallop, crawl)."""
+        valid_modes = ["walk", "crawl", "trot", "bound", "gallop"]
         selected = str(mode).lower() if str(mode).lower() in valid_modes else "walk"
         self.gait = selected
         print(f"[RobotController] set_gait() called with mode={selected}")
+        try:
+            import robot_conf_fn
+            robot_conf_fn.set_gait(selected)
+        except Exception:
+            pass
         return {"gait": selected, "supported_gaits": valid_modes}
 
     async def set_pose(self, pitch: float = 0.0, roll: float = 0.0,
@@ -678,6 +690,17 @@ class RobotController:
             pass
         return {"autonomy_enabled": self.autonomy_enabled, "status": "ok"}
 
+    async def set_reduced_walking(self, enabled: bool = True) -> Dict[str, Any]:
+        """Enables or disables reduced walking mode (folded-leg CPG gait vs full standing placeholders)."""
+        self.reduced_walking_enabled = bool(enabled)
+        print(f"[RobotController] set_reduced_walking() called with enabled={self.reduced_walking_enabled}")
+        try:
+            import robot_conf_fn
+            robot_conf_fn.set_reduced_walking(self.reduced_walking_enabled)
+        except Exception:
+            pass
+        return {"reduced_walking": self.reduced_walking_enabled, "status": "ok"}
+
     async def take_picture(self) -> Dict[str, Any]:
         """Simulated camera capture."""
         print("[RobotController] take_picture() called")
@@ -696,7 +719,7 @@ class RobotController:
         }
 
     async def set_config(self, param: str = "", value: Any = None, **kw) -> Dict[str, Any]:
-        """Updates a dynamic runtime parameter (and forwards autonomy/stabilizer switches)."""
+        """Updates a dynamic runtime parameter (and forwards autonomy/stabilizer/reduced_walking switches)."""
         if not param and kw:
             param, value = next(iter(kw.items()))
         self.dynamic_config[param] = value
@@ -705,6 +728,8 @@ class RobotController:
             await self.set_autonomy(bool(value))
         elif param in ("active_stabilizer", "stabilizer_enabled", "stabilizer"):
             await self.set_stabilizer(bool(value))
+        elif param in ("reduced_walking", "reduced_walking_enabled", "reduced_mode"):
+            await self.set_reduced_walking(bool(value))
         return {"updated": True, "param": param, "value": value}
 
     async def get_orientation(self) -> Dict[str, float]:
@@ -1011,12 +1036,108 @@ class RobotController:
             self._needle_agent = None
         return self._needle_agent
 
+    async def acknowledge_voice_command(self, tool: str = "", speak_ack: bool = True, **kw: Any) -> Dict[str, Any]:
+        """Triggers voice command acknowledgment: blink_oke LED flash, pleasant buzzer chime, and 'Alright executing request'."""
+        print(f"[RobotController] acknowledge_voice_command() called (tool={tool}, speak_ack={speak_ack})")
+        try:
+            import robot_conf_fn
+            robot_conf_fn.acknowledge_voice_command(speak_ack=bool(speak_ack))
+        except Exception:
+            pass
+        return {"status": "acknowledged", "tool": tool, "speak_ack": bool(speak_ack)}
+
+    def _build_groq_robot_context(self) -> Dict[str, Any]:
+        """Collects live vision detections, tracking target, IMU, and posture context for Groq Q&A."""
+        ctx: Dict[str, Any] = {
+            "posture": "standing" if self.standing else "resting/sitting",
+            "autonomy_enabled": self.autonomy_enabled,
+            "imu": self.get_mpu6050_telemetry(),
+        }
+        bridge = getattr(self, "_dcp_bridge", None)
+        if bridge is not None:
+            dets = getattr(bridge, "latest_detections", None) or []
+            labels = []
+            for d in dets:
+                if isinstance(d, dict) and d.get("label"):
+                    labels.append(str(d["label"]))
+            ctx["visible_objects"] = labels
+            trk = getattr(bridge, "tracker", None)
+            if trk is not None and getattr(trk, "is_tracking", False):
+                ctx["tracking_target"] = getattr(trk, "target_label", None) or "selected object"
+        return ctx
+
+    @staticmethod
+    def _looks_like_question(text: str) -> bool:
+        """Returns True when the prompt is a conversational question rather than an imperative hardware command."""
+        t = text.strip().lower()
+        if not t:
+            return False
+        if t.endswith("?"):
+            # Allow direct polite imperatives like "can you stand up?" to still run hardware rules below
+            if any(t.startswith(p) for p in ("can you ", "could you ", "would you ", "will you ")):
+                return False
+            return True
+        question_prefixes = (
+            "what ", "what's ", "whats ", "who ", "who's ", "where ", "when ", "why ",
+            "how ", "how's ", "tell me ", "explain ", "describe ", "define ",
+            "do you know ", "do you see ", "what do you see", "are you ", "is there ",
+            "can you explain ", "can you tell me ",
+        )
+        return any(t.startswith(p) for p in question_prefixes)
+
+    async def ask_groq_question(self, prompt: str) -> Dict[str, Any]:
+        """Answers a spoken question using Groq (`GROQ_API_KEY`) and speaks the response via Piper TTS."""
+        try:
+            from voice import groq_assistant
+        except Exception as exc:
+            err_msg = f"Groq assistant module unavailable: {exc}"
+            return {"status": "error", "message": err_msg}
+
+        # Play a quick pleasant two-note 'thinking' chime while querying Groq
+        def _thinking_cue():
+            try:
+                from drivers import mini_speaker_imp
+                mini_speaker_imp.play_list_of_notes(["E5", "G5"])
+            except Exception:
+                pass
+
+        import threading
+        threading.Thread(target=_thinking_cue, name="GroqThinkingCue", daemon=True).start()
+
+        ctx = self._build_groq_robot_context()
+        res = await asyncio.to_thread(groq_assistant.ask_groq, prompt, ctx)
+        answer = res.get("answer") or "Sorry, I could not generate an answer."
+
+        # Blink green confirmation and speak Groq's answer out loud
+        try:
+            import robot_conf_fn
+            robot_conf_fn.blink_oke()
+        except Exception:
+            pass
+        await self.speak(text=answer, volume=1.7)
+
+        return {
+            "status": "executed" if res.get("ok") else "groq_error",
+            "engine": "groq",
+            "model": res.get("model", ""),
+            "action": "groq_answer",
+            "message": answer,
+            "spoken": True,
+        }
+
     async def needle_prompt(self, prompt: str) -> Dict[str, Any]:
-        """Interprets a natural language command on-device using Cactus Compute Needle (`cactus-needle`) with rule fallback."""
+        """Interprets a natural language command or answers questions via Groq (`GROQ_API_KEY`)."""
         print(f"[RobotController] needle_prompt() called with prompt='{prompt}'")
         clean_prompt = (prompt or "").strip()
+        text = clean_prompt.lower()
 
-        # 1. Try official Cactus Compute Needle (`cactus-needle`) first
+        # 0. If this is clearly a question (e.g. "What is...", "Tell me...", "What do you see?"), answer with Groq!
+        if self._looks_like_question(clean_prompt):
+            return await self.ask_groq_question(clean_prompt)
+
+        is_speak_cmd = text.startswith("say ") or text.startswith("speak ")
+
+        # 1. Try official Cactus Compute Needle (`cactus-needle`) first if installed on Pi
         agent = self._get_or_create_needle_agent()
         if agent is not None and clean_prompt:
             try:
@@ -1024,6 +1145,7 @@ class RobotController:
                 resp = agent.complete(clean_prompt)
                 calls = resp.get("function_calls") or []
                 if calls:
+                    await self.acknowledge_voice_command(tool="needle_prompt", speak_ack=not is_speak_cmd)
                     executed_actions = []
                     results = []
                     for call in calls:
@@ -1049,12 +1171,13 @@ class RobotController:
             except Exception as exc:
                 print(f"[RobotController] cactus-needle execution error ({exc}); falling back to rules")
 
-        text = clean_prompt.lower()
-
+        # 2. Match direct robot hardware action commands
         if any(k in text for k in ("stop tracking", "cancel tracking", "unlock target", "stop following")):
+            await self.acknowledge_voice_command(tool="stop_tracking", speak_ack=True)
             res = await self.stop_tracking()
             return {"status": "executed", "action": "stop_tracking", "message": "Stopped object tracking", "result": res}
         elif any(k in text for k in ("track ", "follow ", "lock on ", "look at ")):
+            await self.acknowledge_voice_command(tool="track_object", speak_ack=True)
             import re
             m = re.search(r"(?:track|follow|lock on(?:\s+to)?|look at)\s+(?:the\s+|a\s+|an\s+)?([a-zA-Z0-9_-]+)", text)
             target_label = m.group(1) if m else "person"
@@ -1066,38 +1189,47 @@ class RobotController:
                 "result": res,
             }
         elif "stand" in text:
+            await self.acknowledge_voice_command(tool="stand", speak_ack=True)
             await self.stand()
             return {"status": "executed", "action": "stand", "message": "Robot is standing"}
         elif "sit" in text:
+            await self.acknowledge_voice_command(tool="sit", speak_ack=True)
             await self.sit()
             return {"status": "executed", "action": "sit", "message": "Robot is sitting"}
-        elif "stop" in text or "halt" in text:
+        elif text in ("stop", "halt", "freeze") or "emergency stop" in text:
+            await self.acknowledge_voice_command(tool="emergency_stop", speak_ack=True)
             return await self.emergency_stop()
         elif "light" in text or "led" in text or "flashlight" in text:
+            await self.acknowledge_voice_command(tool="set_led", speak_ack=True)
             turn_on = not ("off" in text or "kill" in text)
             await self.set_led(on=turn_on)
             return {"status": "executed", "action": "set_led", "message": f"LED turned {'on' if turn_on else 'off'}"}
-        elif "play" in text or "bark" in text or "music" in text or "sound" in text or "audio" in text:
+        elif any(k in text for k in ("play audio", "bark", "play music", "play sound")):
+            await self.acknowledge_voice_command(tool="play_audio", speak_ack=True)
             await self.play_audio("/home/pi/audio/bark.wav")
             return {"status": "executed", "action": "play_audio", "message": "Playing sound effect"}
-        elif "beep" in text or "tone" in text or "buzz" in text:
+        elif "beep" in text or "play tone" in text or "buzz" in text:
+            await self.acknowledge_voice_command(tool="play_tone", speak_ack=True)
             await self.play_tone("C4")
             return {"status": "executed", "action": "play_tone", "message": "Played tone C4"}
         elif "quiet" in text or "silence" in text or "stop sound" in text or "stop audio" in text:
             await self.stop_audio()
             await self.stop_tone()
             return {"status": "executed", "action": "stop_audio", "message": "Audio silenced"}
-        elif text.startswith("say ") or text.startswith("speak "):
+        elif is_speak_cmd:
             spoken = (prompt or "").strip().split(" ", 1)[1] if " " in (prompt or "").strip() else prompt
             await self.speak(text=spoken, volume=1.7)
             return {"status": "executed", "action": "speak", "message": f"Speaking: {spoken}"}
         elif any(k in text for k in ("shut down", "shutdown", "power off", "turn off system", "power down")):
+            await self.acknowledge_voice_command(tool="shutdown", speak_ack=True)
             await self.shutdown()
             return {"status": "executed", "action": "shutdown", "message": "Initiated system shutdown sequence"}
         elif any(k in text for k in ("reboot", "restart system", "restart computer", "restart pc", "restart mac")):
+            await self.acknowledge_voice_command(tool="reboot", speak_ack=True)
             await self.reboot()
             return {"status": "executed", "action": "reboot", "message": "Initiated system reboot sequence"}
         elif "walk" in text or "forward" in text or "backward" in text:
+            await self.acknowledge_voice_command(tool="walk", speak_ack=True)
             direction = "backward" if "back" in text else ("left" if "left" in text else ("right" if "right" in text else "forward"))
             import re
             match = re.search(r'(\d+(?:\.\d+)?)', text)
@@ -1105,32 +1237,16 @@ class RobotController:
             await self.walk(direction=direction, distance=dist)
             return {"status": "executed", "action": "walk", "message": f"Walked {direction} {dist}m"}
         elif "turn" in text or "rotate" in text:
+            await self.acknowledge_voice_command(tool="turn", speak_ack=True)
             direction = "right" if "right" in text else "left"
             import re
             match = re.search(r'(\d+(?:\.\d+)?)', text)
             angle = float(match.group(1)) if match else 45.0
             await self.turn(direction=direction, angle=angle)
             return {"status": "executed", "action": "turn", "message": f"Turned {direction} {angle} deg"}
-        elif any(k in text for k in ("hardware", "spec", "system info", "what are you", "what hardware", "device info")):
-            dev = self.hardware_map.get("device", {})
-            sys_info = self.hardware_map.get("system", {})
-            active_ifaces = [k for k, v in self.hardware_map.get("interfaces", {}).items() if v]
-            platform_str = dev.get("platform", "unknown")
-            os_str = dev.get("os", "unknown")
-            arch_str = dev.get("architecture", "")
-            cores = sys_info.get("cpu", {}).get("cores", "unknown")
-            msg = f"Host: {platform_str} ({os_str} {arch_str}, {cores} cores). Active interfaces: {', '.join(active_ifaces) or 'none detected'}."
-            return {
-                "status": "executed",
-                "action": "hardware_info",
-                "message": msg,
-                "hardware_map": self.hardware_map,
-            }
 
-        return {
-            "status": "unrecognized",
-            "message": f"Needle AI could not interpret prompt: '{prompt}'",
-        }
+        # 3. Any other conversational statement or general question -> Ask Groq and speak the answer!
+        return await self.ask_groq_question(clean_prompt)
 
     # -- Generic Hardware Control (GPIO & PWM) --------------------------
 

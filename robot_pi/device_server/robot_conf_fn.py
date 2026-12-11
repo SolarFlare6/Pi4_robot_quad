@@ -109,6 +109,28 @@ def sit():
         loco.sit()
 
 
+def stop():
+    print("stop fn called !!")
+    loco = _get_loco()
+    if loco:
+        loco.stop()
+
+
+def set_reduced_walking(enabled=True):
+    print(f"set reduced walking fn called (enabled={enabled}) !!")
+    loco = _get_loco()
+    if loco and hasattr(loco, "set_reduced_walking"):
+        return loco.set_reduced_walking(bool(enabled))
+    return bool(enabled)
+
+
+def get_reduced_walking():
+    loco = _get_loco()
+    if loco and hasattr(loco, "get_reduced_walking"):
+        return loco.get_reduced_walking()
+    return True
+
+
 def emergency_stop():
     print("emergency stop fn called !!")
     loco = _get_loco()
@@ -250,47 +272,62 @@ def turn_off_led_at_index(index=0):
 
 def animate_running_process(r=0, g=105, b=105):
     print(f"animate running process fn called with color ({r}, {g}, {b}) !!")
-    try:
-        from drivers import rgb_led_imp
-        rgb_led_imp.animate_running_process(int(r), int(g), int(b))
-    except Exception:
-        pass
+    import threading
+    def _run():
+        try:
+            from drivers import rgb_led_imp
+            rgb_led_imp.animate_running_process(int(r), int(g), int(b))
+        except Exception:
+            pass
+    threading.Thread(target=_run, name="LEDAnimWorker", daemon=True).start()
 
 
 def animate_with_color(r=0, g=105, b=105):
     print(f"animate with color fn called ({r}, {g}, {b}) !!")
-    try:
-        from drivers import rgb_led_imp
-        rgb_led_imp.animate_with_color(int(r), int(g), int(b))
-    except Exception:
-        pass
+    import threading
+    def _run():
+        try:
+            from drivers import rgb_led_imp
+            rgb_led_imp.animate_with_color(int(r), int(g), int(b))
+        except Exception:
+            pass
+    threading.Thread(target=_run, name="LEDAnimWorker", daemon=True).start()
 
 
 def flash_alert():
     print("flash alert fn called !!")
-    try:
-        from drivers import rgb_led_imp
-        rgb_led_imp.flash_alert()
-    except Exception:
-        pass
+    import threading
+    def _run():
+        try:
+            from drivers import rgb_led_imp
+            rgb_led_imp.flash_alert()
+        except Exception:
+            pass
+    threading.Thread(target=_run, name="LEDAlertWorker", daemon=True).start()
 
 
 def blink_oke():
     print("blink oke fn called !!")
-    try:
-        from drivers import rgb_led_imp
-        rgb_led_imp.blink_oke()
-    except Exception:
-        pass
+    import threading
+    def _run():
+        try:
+            from drivers import rgb_led_imp
+            rgb_led_imp.blink_oke()
+        except Exception:
+            pass
+    threading.Thread(target=_run, name="LEDBlinkWorker", daemon=True).start()
 
 
 def blink_warning():
     print("blink warning fn called !!")
-    try:
-        from drivers import rgb_led_imp
-        rgb_led_imp.blink_warning()
-    except Exception:
-        pass
+    import threading
+    def _run():
+        try:
+            from drivers import rgb_led_imp
+            rgb_led_imp.blink_warning()
+        except Exception:
+            pass
+    threading.Thread(target=_run, name="LEDWarnWorker", daemon=True).start()
 
 
 def set_led(on=True):
@@ -451,15 +488,46 @@ def get_battery():
     print("get battery fn called !!")
 
 
-# -- Needle AI Intent Execution --
+# -- Needle AI & Voice Command Acknowledgment --
+
+def acknowledge_voice_command(speak_ack: bool = True):
+    """Plays a pleasant buzzer tone, flashes blink_oke on the LED strip, and speaks 'Alright executing request'."""
+    print(f"acknowledge_voice_command fn called (speak_ack={speak_ack}) !!")
+    import threading
+
+    def _ack_worker():
+        # 1. Green confirmation flash on RGB LED strip
+        try:
+            from drivers import rgb_led_imp
+            rgb_led_imp.blink_oke()
+        except Exception as e:
+            logger.debug("Voice ack blink_oke skipped: %s", e)
+
+        # 2. Pleasant rising chime on tonal buzzer
+        try:
+            from drivers import mini_speaker_imp
+            mini_speaker_imp.play_list_of_notes(["C5", "E5", "G5"])
+        except Exception as e:
+            logger.debug("Voice ack buzzer chime skipped: %s", e)
+
+        # 3. Speak confirmation via Piper TTS voice synth
+        if speak_ack:
+            try:
+                from voice import voice_synth
+                voice_synth.speak("Alright executing request", volume=1.7)
+            except Exception:
+                try:
+                    from drivers import upgraded_audio_interface_imp
+                    upgraded_audio_interface_imp.robot_speak_with_volume("Alright executing request", vol=1.7)
+                except Exception as e:
+                    logger.debug("Voice ack speech skipped: %s", e)
+
+    threading.Thread(target=_ack_worker, name="VoiceCmdAckWorker", daemon=True).start()
+
 
 def needle_prompt(prompt=""):
     print(f"needle prompt fn called: {prompt} !!")
-    try:
-        from drivers import upgraded_audio_interface_imp
-        upgraded_audio_interface_imp.robot_speak(str(prompt))
-    except Exception:
-        pass
+    acknowledge_voice_command(speak_ack=True)
 
 
 # -- Hardware Control (GPIO & PWM) --

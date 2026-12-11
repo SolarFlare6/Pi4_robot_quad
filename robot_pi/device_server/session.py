@@ -50,14 +50,11 @@ class SessionManager:
             self._control_owner_id = None
 
     def request_control(self, session: Session) -> bool:
-        """Grants CONTROL ownership if nobody else currently holds it, or
-        if this session already holds it (idempotent). Returns whether
-        ownership is now held by this session."""
-        if self._control_owner_id in (None, session.session_id):
-            self._control_owner_id = session.session_id
-            session.has_control_ownership = True
-            return True
-        return False
+        """Grants CONTROL ownership to this authenticated session so co-processors
+        (like `server_laptop`) or stale sockets never lock out the Mobile App."""
+        self._control_owner_id = session.session_id
+        session.has_control_ownership = True
+        return True
 
     def release_control(self, session: Session) -> None:
         if self._control_owner_id == session.session_id:

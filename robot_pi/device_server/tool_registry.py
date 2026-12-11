@@ -94,6 +94,14 @@ class ToolRegistry:
                 handler=lambda **kw: robot_controller.sit(),
             ))
 
+            self.register(ToolDefinition(
+                name="stop",
+                description="Stop current walking motion and smoothly return the robot to its standing mode.",
+                arguments={},
+                permission="CONTROL",
+                handler=lambda **kw: robot_controller.stop(),
+            ))
+
             max_distance = safety_limits.get("max_walk_distance_m", 5.0)
             self.register(ToolDefinition(
                 name="walk",
@@ -758,6 +766,16 @@ class ToolRegistry:
             ))
 
             self.register(ToolDefinition(
+                name="set_reduced_walking",
+                description="Toggle reduced walking mode (True = folded-leg CPG gait, False = full standing mode placeholders).",
+                arguments={
+                    "enabled": {"type": "boolean", "required": True},
+                },
+                permission="CONTROL",
+                handler=lambda enabled=True, **kw: robot_controller.set_reduced_walking(enabled=enabled),
+            ))
+
+            self.register(ToolDefinition(
                 name="camera_snapshot",
                 description="Capture a still snapshot from the camera (alias for take_picture).",
                 arguments={},
@@ -808,6 +826,18 @@ class ToolRegistry:
                 },
                 permission="CONTROL",
                 handler=lambda prompt="", **kw: robot_controller.needle_prompt(prompt=prompt),
+                is_long_running=False,
+            ))
+
+            self.register(ToolDefinition(
+                name="acknowledge_voice_command",
+                description="Triggers voice command confirmation (blink_oke LED, pleasant buzzer tone, and 'Alright executing request' speech).",
+                arguments={
+                    "tool": {"type": "string", "required": False},
+                    "speak_ack": {"type": "boolean", "required": False},
+                },
+                permission="CONTROL",
+                handler=lambda tool="", speak_ack=True, **kw: robot_controller.acknowledge_voice_command(tool=tool, speak_ack=speak_ack),
                 is_long_running=False,
             ))
 
